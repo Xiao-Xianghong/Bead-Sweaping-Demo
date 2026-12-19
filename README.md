@@ -1,6 +1,12 @@
-# Bead-Sweaping-Demo · PiPER 扫珠场景
+# Bead-Sweaping-Demo · PiPER 视觉扫珠
 
-![场景全景](Overview.png)
+PiPER 用末端薄板把 37 颗散落的珠子扫进红圈。每次抬板后，机械臂根据俯视相机的新画面决定下一次从哪里扫、往哪里推。
+
+[![PiPER 自动扫珠演示，点击查看完整视频](media/bead-sweeping.gif)](media/bead-sweeping.mp4)
+
+[完整演示视频（MP4，4 倍速）](media/bead-sweeping.mp4) · [场景全景](Overview.png)
+
+左侧是 Isaac Sim 实际运行画面，右侧是每次扫动前的决策图。箭头表示推扫方向，绿色线段表示薄板停止的位置。
 
 ## 打开场景
 
@@ -10,7 +16,33 @@
 ./download_assets.sh
 ```
 
-在 Isaac Sim 中打开 `scene/BeadSweeping.usda`，选择 `/World/Overview` 查看全景，或选择 `/World/Overhead` 查看俯视画面（4:3）。按 Play 开始物理仿真。当前阶段没有自动聚拢策略。
+在 Isaac Sim 中打开 `scene/BeadSweeping.usda`，选择 `/World/Overview` 查看全景，或选择 `/World/Overhead` 查看俯视画面（4:3）。如弹出脚本信任提示，确认是本项目后允许执行。直接按 **Play** 自动扫珠。暂停后可以继续，**Stop** 后再按 **Play** 会从保存的布局重新开始。无需另开终端运行策略。
+
+### 串流中的决策窗口
+
+窗口 **Bead Sweeping | Decisions** 随场景打开，关闭后可以从 **Window** 菜单找回。上方显示当前执行进度，下方保留每次下板前的视觉判断。**Previous / Next** 回看各次决策，**Follow latest** 恢复跟随。回看不会改变机械臂动作。
+
+![第一次扫动的决策画面](Decision.png)
+
+- 橙色表示超出视觉判定边界的珠子区域。紫色标出本次方向评分用到的区域，精细阶段则标出最外侧目标。
+- 深蓝线和绿线分别表示落板、停板位置。箭头给出推扫方向，阴影表示板宽覆盖范围。图中向下为机器人 +X，向右为 +Y。
+- 圈外占比按蓝色像素面积计算，使用 1.5 mm 的内缩余量。批量阶段比较 24 个方向，优先覆盖沿该方向超出圆圈距离总和最大的区域。
+- 成功时显示 **37/37 inside for 2 seconds**。停止后仍可回看，下一次 Play 清空历史。
+
+## 独立运行 V1（可选）
+
+从项目根目录运行。将 `ISAAC_SIM_PATH` 指向含 `python.sh` 的 Isaac Sim 目录，并按机器选择 GPU。
+
+```bash
+export ISAAC_SIM_PATH=/path/to/isaac-sim
+export CUDA_VISIBLE_DEVICES=0
+./run.sh                         # 独立窗口，使用已保存的布局
+./run.sh --headless --seed 7     # 无窗口，临时随机布局，不修改 USD
+```
+
+机械臂移开后，程序用连续俯视 RGB 图像判断珠子是否稳定，拟合红圈并提取蓝色区域。圈外蓝色面积较大时，从 24 个方向选出能将较多远处珠子推向圆心的方向。圈外面积小于约 5 颗珠子时，瞄准最外侧珠子，向圆心低速扫动。每次下板前规划完整轨迹，执行时通过关节驱动跟踪，抬板回撤后再观察。
+
+日志中的 `eval_inside` 和 `outer_mm` 仅用于评估。视觉判断完成后，仿真独立检查全部 37 颗珠子是否完整留在圈内 2 秒，成功输出 `SWEEP_PASS`。默认最多扫 25 次。视觉面积检查无法可靠识别单颗掉落。实际部署前需要标定相机、桌面和工具，接入真机关节控制并验证轨迹。
 
 ## 更换布局与验证
 

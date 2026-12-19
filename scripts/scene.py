@@ -138,7 +138,7 @@ def build(seed):
     UsdGeom.SetStageUpAxis(stage, UsdGeom.Tokens.z)
     stage.SetDefaultPrim(UsdGeom.Xform.Define(stage, "/World").GetPrim())
     stage.SetTimeCodesPerSecond(60)
-    stage.SetEndTimeCode(3600)
+    stage.SetEndTimeCode(36000)
     physics = UsdPhysics.Scene.Define(stage, "/World/PhysicsScene")
     physics.CreateGravityDirectionAttr((0, 0, -1))
     physics.CreateGravityMagnitudeAttr(9.81)
@@ -197,4 +197,8 @@ def build(seed):
     key.CreateIntensityAttr(1600)
     key.CreateAngleAttr(5)
     key.AddRotateXYZOp().Set(Gf.Vec3f(20, 28, -15))
+    behavior = stage.DefinePrim("/World/BeadSweep", "Xform")
+    behavior.AddAppliedSchema("OmniScriptingAPI")
+    behavior.CreateAttribute("omni:scripting:scripts", Sdf.ValueTypeNames.AssetArray, custom=False).Set(
+        Sdf.AssetPathArray([Sdf.AssetPath("../scripts/bead_play.py")]))
     stage.GetRootLayer().Save()

@@ -4,6 +4,7 @@ import omni.usd
 from isaacsim.core.api import World
 from isaacsim.core.prims import Articulation, RigidPrim
 from isaacsim.core.utils.stage import open_stage
+from pxr import Usd
 from reach import Kinematics
 from scene import ARM, CENTER, DT, PATH, R, SPREAD, TABLE_Z
 
@@ -11,6 +12,8 @@ from scene import ARM, CENTER, DT, PATH, R, SPREAD, TABLE_Z
 def run():
     open_stage(str(PATH))
     stage = omni.usd.get_context().get_stage()
+    with Usd.EditContext(stage, stage.GetSessionLayer()):
+        stage.GetPrimAtPath("/World/BeadSweep").SetActive(False)
     k = Kinematics(stage)
     for a in np.deg2rad(np.arange(0, 360, 5)):
         for r in (SPREAD+.014, SPREAD, .12, .06):

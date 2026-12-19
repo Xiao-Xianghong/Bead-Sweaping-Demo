@@ -11,7 +11,7 @@
         int seed = 42
     }
     defaultPrim = "World"
-    endTimeCode = 3600
+    endTimeCode = 36000
     metersPerUnit = 1
     timeCodesPerSecond = 60
     upAxis = "Z"
@@ -1186,6 +1186,13 @@ def Xform "World"
         float inputs:intensity = 1600
         float3 xformOp:rotateXYZ = (20, 28, -15)
         uniform token[] xformOpOrder = ["xformOp:rotateXYZ"]
+    }
+
+    def Xform "BeadSweep" (
+        prepend apiSchemas = ["OmniScriptingAPI"]
+    )
+    {
+        uniform asset[] omni:scripting:scripts = [@../scripts/bead_play.py@]
     }
 }
 
