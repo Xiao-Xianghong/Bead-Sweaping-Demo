@@ -16,7 +16,8 @@ def observe(rgb):
     red, green, blue = rgb[:, :, :3].astype(np.int16).transpose(2, 0, 1)
     origin = (np.array(red.shape) - 1) / 2
     focal = red.shape[1] * 24 / 20
-    line = (red > 130) & (red > green * 1.55) & (red > blue * 1.55)
+    # The amber blade stays visible at the image edge after a side retreat.
+    line = (red > 130) & (red > green * 2) & (red > blue * 1.55) & (abs(green-blue) < 45)
     xy = (np.argwhere(line) - origin) * HEIGHT / focal
     if len(xy) < 150:
         raise ValueError("Red circle obscured")
@@ -39,9 +40,10 @@ class Stroke:
     angle: float
     fine: bool
     selected: np.ndarray
+    swing: float = 0.
 
 
-def plan(center, radius, points):
+def plan(center, radius, points, coarse_swing=0.):
     delta = points - center
     distance = np.linalg.norm(delta, axis=1)
     outside = distance > radius - MARGIN
@@ -72,4 +74,5 @@ def plan(center, radius, points):
     outer = along[np.abs(side) < HALF_WIDTH + .003].max()
     start = center + normal * (outer + .007)
     end = center + normal * (radius - (.011 if fine else .014))
-    return Stroke(start, end, np.arctan2(normal[1], normal[0]), fine, selected)
+    return Stroke(start, end, np.arctan2(normal[1], normal[0]), fine, selected,
+                  0. if fine else coarse_swing)

@@ -1,0 +1,17 @@
+#usda 1.0
+(
+    defaultPrim = "World"
+    endTimeCode = 36000
+    metersPerUnit = 1
+    timeCodesPerSecond = 60
+    upAxis = "Z"
+    subLayers = [@BeadSweeping.usda@]
+)
+
+over "World"
+{
+    over "BeadSweep"
+    {
+        custom float sweep:coarseSwingDegrees = 15
+    }
+}

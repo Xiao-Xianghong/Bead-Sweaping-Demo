@@ -1,5 +1,6 @@
 """Drive the sweep one target per PhysX step while Kit owns the timeline."""
 import asyncio
+import importlib.util
 from pathlib import Path
 import sys
 import traceback
@@ -12,12 +13,21 @@ from omni.behavior.scripting.core import BehaviorScript
 from isaacsim.core.prims import Articulation, RigidPrim
 from pxr import Usd
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
+# A running Kit session can miss newly added files in its import cache.
+# Load the local helpers by path, dependencies first, on each stage open.
+scripts = Path(__file__).resolve().parent
+sys.path.insert(0, str(scripts))
 try:
+    for name in ("scene", "sweep_policy", "motion", "color_controller", "color_policy", "bead_window"):
+        spec = importlib.util.spec_from_file_location(name, scripts / f"{name}.py")
+        helper = importlib.util.module_from_spec(spec)
+        sys.modules[name] = helper
+        spec.loader.exec_module(helper)
+    import color_policy
     from bead_window import DecisionWindow
     from motion import trajectory
     from reach import Kinematics
-    from scene import ARM, TABLE_Z, CENTER, TARGET, R, DT
+    from scene import ARM, TABLE_Z, evaluation_targets, R, DT, place_beads
     from sweep_policy import observe, plan
 finally:
     sys.path.pop(0)
@@ -25,13 +35,29 @@ finally:
 
 class BeadSweep(BehaviorScript):
     def on_init(self):
-        self.panel = DecisionWindow()
+        degrees = self.stage.GetPrimAtPath("/World/BeadSweep").GetAttribute("sweep:coarseSwingDegrees").Get()
+        self.coarse_swing = np.deg2rad(degrees or 0.)
+        self.colors = bool(self.stage.GetPrimAtPath("/World/BlueTarget"))
+        self.panel = DecisionWindow(self.colors)
         self.task = self.product = self.subscription = None
-        print("BEAD_UI_READY", flush=True)
+        self.reset_task = None
+        self._new_layout()
+        print(f"BEAD_UI_READY sorting={self.colors} swing={degrees or 0}", flush=True)
+
+    def _new_layout(self):
+        self.seed = place_beads(self.stage, colors=self.colors)
+        self.panel.status.text = f"Ready   |   Seed {self.seed}   |   Press Play"
+
+    async def _after_stop(self):
+        # Wait for the timeline to restore the old poses before placing the next round.
+        await omni.kit.app.get_app().next_update_async()
+        if self.task is None:
+            self._new_layout()
 
     def on_play(self):
         if self.task is None:
             self.panel.reset()
+            self.observe = color_policy.ColorCamera().observe if self.colors else observe
             self.elapsed = 0.
             self.targets = None
             self.subscription = omni.physx.get_physx_interface().subscribe_physics_step_events(self._step)
@@ -46,15 +72,21 @@ class BeadSweep(BehaviorScript):
                 self.targets = None
 
     def on_stop(self):
+        self._cancel_motion()
+        if self.reset_task is None or self.reset_task.done():
+            self.reset_task = asyncio.ensure_future(self._after_stop())
+
+    def _cancel_motion(self):
         self.subscription = None
         self.targets = None
         if self.task is not None:
             self.task.cancel()
             self.task = None
-        self.panel.status.text = "Stopped   |   Press Play to restart"
 
     def on_destroy(self):
-        self.on_stop()
+        self._cancel_motion()
+        if self.reset_task is not None:
+            self.reset_task.cancel()
         if self.product is not None:
             self.rgb.detach(self.product)
             self.product.destroy()
@@ -74,7 +106,7 @@ class BeadSweep(BehaviorScript):
             if rgb.ndim != 3:
                 continue
             try:
-                obs = observe(rgb)
+                obs = self.observe(rgb)
             except ValueError as error:
                 self.panel.status.text = str(error)
                 last = None
@@ -102,15 +134,17 @@ class BeadSweep(BehaviorScript):
             self.robot.initialize()
             self.robot.set_gains(kps=np.array([[3000, 3500, 3000, 900, 800, 450]]),
                                  kds=np.array([[65, 75, 65, 22, 20, 12]]))
-            for i in range(26):
+            limit = 80 if self.colors else 25
+            for i in range(limit+1):
                 self.panel.status.text = f"Observing   |   {i} strokes complete"
                 rgb, obs = await self._observe(app)
-                stroke = plan(*obs[:3])
+                stroke = (color_policy.plan(obs[2], obs[0]) if self.colors else
+                          plan(*obs[:3], self.coarse_swing))
                 if stroke is None:
                     self.panel.record(rgb, obs, None)
                     await self._evaluate(app)
                     return
-                if i == 25:
+                if i == limit:
                     raise RuntimeError("Stroke limit reached")
                 self.panel.record(rgb, obs, stroke)
                 print("BEAD_PLAN", i+1, self.panel.details.text, flush=True)
@@ -132,14 +166,16 @@ class BeadSweep(BehaviorScript):
         # Only the independent final check has access to simulated bead poses.
         balls = RigidPrim("/World/Beads/B.*", reset_xform_properties=False)
         balls.initialize()
-        self.panel.status.text = "Checking all 37 beads for 2 seconds"
+        centers, radius = evaluation_targets(self.colors)
+        count = len(centers)
+        self.panel.status.text = f"Checking all {count} beads for 2 seconds"
         until = self.elapsed + 2
         while self.elapsed < until:
             await app.next_update_async()
             p = balls.get_world_poses()[0]
-            inside = np.linalg.norm(p[:, :2]-[CENTER, 0], axis=1)+R <= TARGET
+            inside = np.linalg.norm(p[:, :2]-centers, axis=1)+R <= radius
             inside &= np.abs(p[:, 2]-TABLE_Z-R) < .001
-            if inside.sum() != 37:
-                raise RuntimeError(f"Evaluation: {inside.sum()}/37 inside")
-        self.panel.status.text = "Success   |   37/37 inside for 2 seconds"
+            if inside.sum() != count:
+                raise RuntimeError(f"Evaluation: {inside.sum()}/{count} inside")
+        self.panel.status.text = f"Success   |   {count}/{count} inside for 2 seconds"
         print("BEAD_PLAY_PASS", flush=True)

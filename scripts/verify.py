@@ -6,17 +6,19 @@ from isaacsim.core.prims import Articulation, RigidPrim
 from isaacsim.core.utils.stage import open_stage
 from pxr import Usd
 from reach import Kinematics
-from scene import ARM, CENTER, DT, PATH, R, SPREAD, TABLE_Z
+from scene import COLOR_PATH, COLOR_SPREAD, PER_COLOR, ARM, CENTER, DT, PATH, R, SPREAD, TABLE_Z
 
 
-def run():
-    open_stage(str(PATH))
+def run(*, colors=False):
+    count = 2 * PER_COLOR if colors else 37
+    spread = COLOR_SPREAD if colors else SPREAD
+    open_stage(str(COLOR_PATH if colors else PATH))
     stage = omni.usd.get_context().get_stage()
     with Usd.EditContext(stage, stage.GetSessionLayer()):
         stage.GetPrimAtPath("/World/BeadSweep").SetActive(False)
     k = Kinematics(stage)
     for a in np.deg2rad(np.arange(0, 360, 5)):
-        for r in (SPREAD+.014, SPREAD, .12, .06):
+        for r in (min(spread+.014, .205), spread, .12, .06):
             for h in (.0015, .025):
                 k.vertical(CENTER+r*np.cos(a), r*np.sin(a), TABLE_Z+h, a)
     print("IK_PASS 576", flush=True)
@@ -33,7 +35,7 @@ def run():
         for _ in range(20):
             world.render()
         data = np.asarray(rgb.get_data())
-        Image.fromarray(data[:, :, :3]).save(PATH.parent.parent / (name + ".png"))
+        Image.fromarray(data[:, :, :3]).save(PATH.parent.parent / (name + ("_v3.png" if colors else ".png")))
         rgb.detach(product)
         product.destroy()
 
@@ -55,14 +57,15 @@ def run():
     p = positions()
     drift = np.linalg.norm(p[:, :2]-start[:, :2], axis=1).max()
     print("REST", len(p), drift, p[:, 2].min(), p[:, 2].max(), flush=True)
-    assert len(p) == 37 and drift < .0005 and np.max(abs(p[:, 2]-TABLE_Z-R)) < .0002
-    assert np.max(np.linalg.norm(p[:, :2]-[CENTER, 0], axis=1)) <= SPREAD
-    # Two test beads straddle the red line in a cleared lane.
-    p[:, 1] = np.linspace(-.18, .18, 37)
-    p[:, 0] = CENTER + np.where(np.arange(37)%2, .12, .15)
-    p[:2, :2] = [[CENTER-.105, 0], [CENTER-.055, 0]]
+    assert len(p) == count and drift < .0005 and np.max(abs(p[:, 2]-TABLE_Z-R)) < .0002
+    assert np.max(np.linalg.norm(p[:, :2]-[CENTER, 0], axis=1)) <= spread
+    # Two beads in a cleared lane, crossing the red marking.
+    p[:, 1] = np.linspace(-.18, .18, count)
+    p[:, 0] = CENTER + np.where(np.arange(count)%2, .12, .15)
+    p[:2, :2] = ([[CENTER-.085, .10], [CENTER-.035, .10]] if colors else
+                  [[CENTER-.105, 0], [CENTER-.055, 0]])
     balls.set_world_poses(positions=p)
-    v = np.zeros((37, 6), dtype=np.float32)
+    v = np.zeros((count, 6), dtype=np.float32)
     v[0, 0] = .18
     v[0, 4] = .18/R
     balls.set_velocities(v)

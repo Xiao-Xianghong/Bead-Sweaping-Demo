@@ -5,8 +5,13 @@ import sys
 parser = argparse.ArgumentParser()
 parser.add_argument("--headless", action="store_true")
 parser.add_argument("--seed", type=int)
-parser.add_argument("--max-strokes", type=int, default=25)
+version = parser.add_mutually_exclusive_group()
+version.add_argument("--v3", action="store_true", help="Sort blue and red beads")
+version.add_argument("--v2", action="store_true", help="Swing the blade after coarse strokes")
+parser.add_argument("--max-strokes", type=int)
 args, extras = parser.parse_known_args()
+if args.max_strokes is None:
+    args.max_strokes = 80 if args.v3 else 25
 sys.argv[1:] = extras
 from isaacsim import SimulationApp
 app = SimulationApp({"headless": args.headless, "width": 960, "height": 720})
@@ -18,22 +23,24 @@ from isaacsim.core.api import World
 from isaacsim.core.prims import Articulation, RigidPrim
 from isaacsim.core.utils.stage import open_stage
 from pxr import Usd
-from scene import PATH, ARM, DT, TABLE_Z, layout, CENTER, R, TARGET
+from scene import PATH, ARM, DT, TABLE_Z, place_beads, evaluation_targets, R
+import color_policy
 from reach import Kinematics
 from sweep_policy import observe, plan
 from motion import trajectory
 
 
 def main():
-    open_stage(str(PATH))
+    suffix = "_v3" if args.v3 else "_v2" if args.v2 else ""
+    open_stage(str(PATH.with_stem(PATH.stem + suffix)))
     stage = omni.usd.get_context().get_stage()
+    degrees = stage.GetPrimAtPath("/World/BeadSweep").GetAttribute("sweep:coarseSwingDegrees").Get()
     with Usd.EditContext(stage, stage.GetSessionLayer()):
         stage.GetPrimAtPath("/World/BeadSweep").SetActive(False)
-    if args.seed is not None:
-        with Usd.EditContext(stage, stage.GetRootLayer()):
-            for i, (x, y) in enumerate(layout(args.seed)):
-                stage.GetPrimAtPath(f"/World/Beads/B{i:02d}").GetAttribute("xformOp:translate").Set(
-                    (x, y, TABLE_Z+R+.0001))
+    place_beads(stage, args.seed, colors=args.v3)
+    centers, target_radius = evaluation_targets(args.v3)
+    count_total = len(centers)
+    get_image = color_policy.ColorCamera().observe if args.v3 else observe
     kin = Kinematics(stage)
     world = World(physics_dt=DT, rendering_dt=1/60, stage_units_in_meters=1.,
                   physics_prim_path="/World/PhysicsScene")
@@ -54,8 +61,8 @@ def main():
 
     def evaluate():
         p = balls.get_world_poses()[0]
-        d = np.linalg.norm(p[:, :2]-[CENTER, 0], axis=1)+R
-        inside = (d <= TARGET) & (np.abs(p[:, 2]-TABLE_Z-R)<.001)
+        d = np.linalg.norm(p[:, :2]-centers, axis=1)+R
+        inside = (d <= target_radius) & (np.abs(p[:, 2]-TABLE_Z-R)<.001)
         return int(inside.sum()), round(float(d.max()) * 1000, 1)
 
     def stable_image():
@@ -65,7 +72,13 @@ def main():
             step(36)
             for _ in range(4):
                 world.render()
-            center, radius, points, mask = observe(np.asarray(rgb.get_data()))
+            try:
+                center, radius, points, mask = get_image(np.asarray(rgb.get_data()))
+            except ValueError:
+                if not args.v3:
+                    raise
+                last, stable = None, 0
+                continue
             if last is not None and np.count_nonzero(mask ^ last) < .025*mask.sum():
                 stable += 1
                 if stable >= 2:
@@ -79,16 +92,20 @@ def main():
         world.render()
     for i in range(args.max_strokes+1):
         obs = stable_image()
-        stroke = plan(*obs)
+        stroke = (color_policy.plan(obs[2], obs[0]) if args.v3 else
+                  plan(*obs, np.deg2rad(degrees or 0.)))
         action = "done" if stroke is None else ("fine" if stroke.fine else "coarse")
         count, outer = evaluate()
         if stroke is not None:
-            print("PLAN", np.round(stroke.start, 4), np.round(stroke.end, 4), flush=True)
-        print(f"OBS {i} next={action} eval_inside={count}/37 outer_mm={outer}", flush=True)
+            label = "PLAN"
+            if args.v3:
+                label += " gather" if color_policy.separated(obs[2], obs[0]) else " separate"
+            print(label, np.round(stroke.start, 4), np.round(stroke.end, 4), flush=True)
+        print(f"OBS {i} next={action} eval_inside={count}/{count_total} outer_mm={outer}", flush=True)
         if stroke is None:
             for _ in range(round(2/DT)):
                 world.step(render=False)
-                if evaluate()[0] != 37:
+                if evaluate()[0] != count_total:
                     return False
             return True
         if i == args.max_strokes:

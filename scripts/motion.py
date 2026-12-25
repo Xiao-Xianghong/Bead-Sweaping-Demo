@@ -1,6 +1,7 @@
 """Plan all joint targets before lowering the blade."""
 import numpy as np
 from scipy.interpolate import PchipInterpolator
+from v2.swing import wrist_swing
 
 
 def trajectory(kin, current, stroke, table_z, dt):
@@ -21,8 +22,10 @@ def trajectory(kin, current, stroke, table_z, dt):
     up = [pose(end, z) for z in heights[::-1]]
     all_q = np.array(down+sweep+up)
     rolls = np.unwrap(all_q[:, 5], period=np.pi)
-    for offset in (0, np.pi, -np.pi):
-        if np.all(np.abs(rolls+offset) < kin.upper[5]-.002):
+    for offset in sorted((0, np.pi, -np.pi), key=lambda a: abs(rolls[0]+a-current[5])):
+        end_roll = rolls[len(down)+len(sweep)-1]+offset
+        if (np.all(np.abs(rolls+offset) < kin.upper[5]-.002)
+                and abs(end_roll)+stroke.swing < kin.upper[5]-.002):
             all_q[:, 5] = rolls+offset
             break
     else:
@@ -47,9 +50,14 @@ def trajectory(kin, current, stroke, table_z, dt):
     v = np.minimum(v, np.sqrt(.5*np.minimum(s, length-s)))
     times = np.r_[0, np.cumsum(2*np.diff(s)/(v[:-1]+v[1:]))]
     path = np.interp(np.arange(0, times[-1], dt), times, s)
-    targets = np.vstack([transfer(current, down[0]), lift(down),
-                         PchipInterpolator(nodes, sweep)(path), lift(up),
-                         transfer(up[-1], np.zeros(6))])
+    # Swing only the base to the nearer side. At 56 degrees the blade center
+    # clears the scatter disk by at least 67 mm, beyond the 60 mm half-width.
+    observe = up[-1].copy()
+    observe[0] = np.copysign(np.deg2rad(56), observe[0])
+    phases = [transfer(current, down[0]), lift(down), PchipInterpolator(nodes, sweep)(path)]
+    if stroke.swing:
+        phases.append(wrist_swing(sweep[-1], stroke.swing, dt))
+    targets = np.vstack([*phases, lift(up), transfer(up[-1], observe)])
     if np.max(np.abs(np.diff(targets, axis=0)))/dt > 3:
         raise ValueError("Joint speed limit")
     return targets
