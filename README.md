@@ -1,5 +1,7 @@
 # Bead-Sweaping-Demo · PiPER 视觉扫珠
 
+[版本说明 · V1 / V2 / V3](VERSIONS.md)
+
 V1、V2 用 PiPER 末端薄板把 37 颗散落的珠子扫进红圈。V3 把 36 颗珠子按颜色分入蓝圈和红圈。每次抬板后，机械臂根据俯视相机的新画面决定下一次从哪里扫、往哪里推。
 
 [![PiPER 自动扫珠演示，点击查看完整视频](media/bead-sweeping.gif)](media/bead-sweeping.mp4)
